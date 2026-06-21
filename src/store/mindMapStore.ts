@@ -27,7 +27,7 @@ interface MindMapState {
 }
 
 const STORAGE_KEY = 'mindmap-data';
-const LEVEL_DISTANCE = 200;
+const LEVEL_DISTANCE = 240;
 
 function generateId(): string {
   return Math.random().toString(36).substring(2, 11);
@@ -62,53 +62,54 @@ function calculateChildPositions(
   parentY: number,
   parentAngle: number,
   words: string[],
-  level: number
+  level: number,
+  allExistingNodes: MindMapNode[] = []
 ): { x: number; y: number; angle: number }[] {
   const positions: { x: number; y: number; angle: number }[] = [];
   const count = words.length;
-  
+
   if (count === 0) return positions;
-  
+
   const childLevel = level + 1;
   const isCenter = level === 0;
-  
+
   const nodeSizes = words.map((w) => estimateNodeSize(w, childLevel));
   const maxNodeWidth = Math.max(...nodeSizes.map((s) => s.width));
   const maxNodeHeight = Math.max(...nodeSizes.map((s) => s.height));
-  
-  const baseDistance = LEVEL_DISTANCE + level * level * 45;
-  const gap = 25;
-  
+
+  let baseDistance = LEVEL_DISTANCE + level * level * 80 + level * 60;
+  const gap = 35;
+
   const totalArcLength = nodeSizes.reduce((sum, s) => sum + s.width, 0) + (count - 1) * gap;
-  
+
   let distance: number;
   let spreadAngle: number;
   let centerAngle: number;
-  
+
   if (isCenter) {
     spreadAngle = 2 * Math.PI;
-    const minRadius = totalArcLength / (2 * Math.PI) + maxNodeHeight * 0.5;
+    const minRadius = totalArcLength / (2 * Math.PI) + maxNodeHeight * 0.6;
     distance = Math.max(baseDistance, minRadius);
     centerAngle = -Math.PI / 2;
   } else {
-    centerAngle = Math.atan2(parentY, parentX);
-    
-    const depthFactor = Math.min(level / 4, 1);
-    const maxSpread = Math.PI * (0.38 - depthFactor * 0.15);
-    const minSpread = Math.PI * (0.16 - depthFactor * 0.05);
-    
+    centerAngle = parentAngle;
+
+    const depthFactor = Math.min(level / 3, 1);
+    const maxSpread = Math.PI * (0.32 - depthFactor * 0.12);
+    const minSpread = Math.PI * (0.13 - depthFactor * 0.04);
+
     const angleAtBase = totalArcLength / baseDistance;
-    
+
     if (angleAtBase <= maxSpread) {
-      spreadAngle = Math.max(minSpread, angleAtBase + Math.PI * 0.04);
-      distance = baseDistance + maxNodeWidth * 0.2;
+      spreadAngle = Math.max(minSpread, angleAtBase + Math.PI * 0.03);
+      distance = baseDistance + maxNodeWidth * 0.25;
     } else {
       spreadAngle = maxSpread;
       const minDistanceForSpread = totalArcLength / maxSpread;
-      distance = Math.max(baseDistance + maxNodeWidth * 0.2, minDistanceForSpread * 1.2);
+      distance = Math.max(baseDistance + maxNodeWidth * 0.25, minDistanceForSpread * 1.25);
     }
   }
-  
+
   if (count === 1) {
     const angle = centerAngle;
     positions.push({
@@ -116,28 +117,77 @@ function calculateChildPositions(
       y: parentY + Math.sin(angle) * distance,
       angle,
     });
-    return positions;
-  }
-  
-  let accumulatedAngle = 0;
-  const startAngle = centerAngle - spreadAngle / 2;
-  
-  for (let i = 0; i < count; i++) {
-    const nodeWidthAngle = (nodeSizes[i].width / totalArcLength) * spreadAngle;
-    const angle = startAngle + accumulatedAngle + nodeWidthAngle / 2;
-    
-    positions.push({
-      x: parentX + Math.cos(angle) * distance,
-      y: parentY + Math.sin(angle) * distance,
-      angle,
-    });
-    
-    accumulatedAngle += nodeWidthAngle;
-    if (i < count - 1) {
-      accumulatedAngle += (gap / totalArcLength) * spreadAngle;
+  } else {
+    let accumulatedAngle = 0;
+    const startAngle = centerAngle - spreadAngle / 2;
+
+    for (let i = 0; i < count; i++) {
+      const nodeWidthAngle = (nodeSizes[i].width / totalArcLength) * spreadAngle;
+      const angle = startAngle + accumulatedAngle + nodeWidthAngle / 2;
+
+      positions.push({
+        x: parentX + Math.cos(angle) * distance,
+        y: parentY + Math.sin(angle) * distance,
+        angle,
+      });
+
+      accumulatedAngle += nodeWidthAngle;
+      if (i < count - 1) {
+        accumulatedAngle += (gap / totalArcLength) * spreadAngle;
+      }
     }
   }
-  
+
+  if (allExistingNodes.length > 0) {
+    let needsAdjustment = true;
+    let adjustmentIterations = 0;
+    let currentDistance = distance;
+
+    while (needsAdjustment && adjustmentIterations < 5) {
+      needsAdjustment = false;
+
+      for (let pi = 0; pi < positions.length; pi++) {
+        const pos = positions[pi];
+        const posSize = nodeSizes[pi];
+        const posLeft = pos.x;
+        const posTop = pos.y;
+        const posRight = pos.x + posSize.width;
+        const posBottom = pos.y + posSize.height;
+
+        for (const existingNode of allExistingNodes) {
+          const exSize = estimateNodeSize(existingNode.word, existingNode.level);
+          const exLeft = existingNode.x;
+          const exTop = existingNode.y;
+          const exRight = existingNode.x + exSize.width;
+          const exBottom = existingNode.y + exSize.height;
+
+          const safetyMargin = 25;
+          const overlapX =
+            posLeft - safetyMargin < exRight && posRight + safetyMargin > exLeft;
+          const overlapY =
+            posTop - safetyMargin < exBottom && posBottom + safetyMargin > exTop;
+
+          if (overlapX && overlapY) {
+            needsAdjustment = true;
+            currentDistance *= 1.35;
+            break;
+          }
+        }
+        if (needsAdjustment) break;
+      }
+
+      if (needsAdjustment) {
+        distance = currentDistance;
+        for (let pi = 0; pi < positions.length; pi++) {
+          const angle = positions[pi].angle;
+          positions[pi].x = parentX + Math.cos(angle) * distance;
+          positions[pi].y = parentY + Math.sin(angle) * distance;
+        }
+      }
+      adjustmentIterations++;
+    }
+  }
+
   return positions;
 }
 
@@ -162,7 +212,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
 
     const childCount = getChildCount(0);
     const words = generateAssociatedWords(word, childCount);
-    const positions = calculateChildPositions(0, 0, 0, words, 0);
+    const positions = calculateChildPositions(0, 0, 0, words, 0, [centerNode]);
 
     const newNodes: MindMapNode[] = [];
     const newEdges: MindMapEdge[] = [];
@@ -206,7 +256,7 @@ export const useMindMapStore = create<MindMapState>((set, get) => ({
 
     const childCount = getChildCount(node.level);
     const words = generateAssociatedWords(node.word, childCount);
-    const positions = calculateChildPositions(node.x, node.y, node.angle, words, node.level);
+    const positions = calculateChildPositions(node.x, node.y, node.angle, words, node.level, state.nodes);
 
     const newNodes: MindMapNode[] = [];
     const newEdges: MindMapEdge[] = [];
