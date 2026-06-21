@@ -6,6 +6,7 @@ export interface MindMapNode {
   level: number;
   parentId: string | null;
   isExpanded: boolean;
+  angle: number;
 }
 
 export interface MindMapEdge {
